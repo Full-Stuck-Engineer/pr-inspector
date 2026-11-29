@@ -11,3 +11,7 @@ class DiffExtractionError(PRInspectorError):
 
 class ReviewExecutionError(PRInspectorError):
     """Raised when review analysis execution fails."""
+
+
+class ConfigurationError(PRInspectorError):
+    """Raised when a setting has a value pr-inspector cannot use."""

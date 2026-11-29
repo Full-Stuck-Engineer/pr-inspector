@@ -1,5 +1,6 @@
 """Command line interface for pr-inspector."""
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -44,6 +45,9 @@ def create_review_use_case(
         base_url=base_url,
         api_key=api_key,
         model=model,
+        # Read here, not in the client, so a caller that builds the client itself (such as the
+        # benchmark) is not affected by a variable set in the environment.
+        prompt_profile=os.getenv("PR_INSPECTOR_PROMPT"),
     )
     telemetry_sink = FileTelemetrySink()
     return ReviewDiffUseCase(

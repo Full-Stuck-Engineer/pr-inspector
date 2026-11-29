@@ -13,7 +13,8 @@ from openai.types.chat import ChatCompletion
 from pydantic import ValidationError
 
 from pr_inspector.domain.entities import FileDiff, PRReviewResult, TelemetryRecord
-from pr_inspector.domain.exceptions import ReviewExecutionError
+from pr_inspector.domain.exceptions import ConfigurationError, ReviewExecutionError
+from pr_inspector.infrastructure.llm.review_prompts import CLOUD_REVIEW_PROMPT, LOCAL_REVIEW_PROMPT
 
 # Matches a single Markdown code fence that wraps the whole reply, e.g.
 # ```json\n{...}\n``` or ```\n{...}\n```. Only the innermost JSON text is kept.
@@ -40,6 +41,13 @@ and minor naming preferences.
 4. If the diff contains no serious bugs or security issues, return an empty issues list and set \
 risk_level to 'LOW'. Do NOT invent or hallucinate issues.
 """
+
+
+# The prompts a PR_INSPECTOR_PROMPT setting can choose. ``default`` is REVIEW_SYSTEM_PROMPT,
+# read at call time, so a caller that replaces that constant (the benchmark does) still reaches
+# the request.
+PROMPT_PROFILES = ("default", "local", "cloud")
+_PROFILE_PROMPTS = {"local": LOCAL_REVIEW_PROMPT, "cloud": CLOUD_REVIEW_PROMPT}
 
 
 # The message for a reply that does not match the review schema. Stable, so callers can match it.
@@ -82,7 +90,14 @@ class OpenAICompatibleLLMReviewer:
         api_key: str | None = None,
         model: str | None = None,
         timeout: float = 60.0,
+        prompt_profile: str | None = None,
     ) -> None:
+        profile = (prompt_profile or "default").strip().lower()
+        if profile not in PROMPT_PROFILES:
+            raise ConfigurationError(
+                f"Unknown review prompt {profile!r}. Use one of: {', '.join(PROMPT_PROFILES)}."
+            )
+        self.prompt_profile = profile
         resolved_key = api_key or os.getenv("PR_INSPECTOR_API_KEY") or os.getenv("OPENAI_API_KEY")
         resolved_base_url = (
             base_url or os.getenv("PR_INSPECTOR_BASE_URL") or os.getenv("OPENAI_BASE_URL")
@@ -115,7 +130,7 @@ class OpenAICompatibleLLMReviewer:
             diff_text = "No code hunk changes found in diff."
 
         messages = [
-            {"role": "system", "content": REVIEW_SYSTEM_PROMPT},
+            {"role": "system", "content": self._review_prompt()},
             {"role": "user", "content": f"Review the following code diff:\n\n{diff_text}"},
         ]
 
@@ -140,6 +155,12 @@ class OpenAICompatibleLLMReviewer:
         )
 
         return parsed_result, telemetry
+
+    def _review_prompt(self) -> str:
+        """The system prompt for this review, looked up when the review runs."""
+        if self.prompt_profile == "default":
+            return REVIEW_SYSTEM_PROMPT
+        return _PROFILE_PROMPTS[self.prompt_profile]
 
     def _request_result(self, messages: list[dict]) -> tuple[ChatCompletion, PRReviewResult]:
         """One request, read as a review: the completion, and its parsed result.
